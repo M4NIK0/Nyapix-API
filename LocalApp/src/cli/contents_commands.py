@@ -2,8 +2,10 @@ import logging
 import mimetypes
 from typing import List
 import os
+import re
 
-from src.utility.misc import yes_no
+from src.utility.misc import yes_no, parse_int, parse_id_list, parse_search_filters
+from src.models.users import USER_TYPES
 from src.utility.tags import get_tags
 from src.utility.config import config
 from src.utility.characters import get_characters
@@ -277,7 +279,6 @@ def command_content_mine(args: List[str]):
     api_url = config.get("api_url", "")
 
     contents = contents_utils.get_my_contents(api_url, token, page)
-    print(contents)
     if contents is not None:
         print(f"My Contents (Page {page}/{contents.total_pages}):")
         for content in contents.contents:
@@ -360,3 +361,160 @@ def command_content_delete(args: List[str]):
     api_url = config.get("api_url", "")
 
     contents_utils.delete_content(api_url, token, content_id)
+
+
+CONTENT_FIELDS = ("title", "description", "source", "tags", "characters", "authors", "private")
+
+
+def command_content_search(args: List[str]):
+    """
+    Search content
+    :param args: Page (int), filters ("tag:1,2", "!author:3"...)
+    :return: None
+    """
+    token = config.get("token", "")
+    api_url = config.get("api_url", "")
+
+    if len(args) < 1:
+        logger.error("Page is missing")
+        return
+    page = parse_int(args[0], "Page")
+    filters = parse_search_filters(args[1:])
+    if page is None or filters is None:
+        return
+
+    contents = contents_utils.search_contents(api_url, token, page=page, **filters)
+    if contents is not None:
+        print(f"Contents (Page {page}/{contents.total_pages}, {contents.total_contents} total):")
+        for content in contents.contents:
+            print(f"- {content.title} (ID: {content.id})")
+
+
+def command_content_update(args: List[str]):
+    """
+    Update one field of a content item
+    :param args: Content ID (int), field (title, description, source, tags, characters, authors, private), new value
+    (ids separated by commas or "none" for tags, characters and authors; yes/no for private)
+    :return: None
+    """
+    token = config.get("token", "")
+    api_url = config.get("api_url", "")
+
+    if len(args) < 3:
+        logger.error("Content ID, field or new value is missing")
+        return
+    content_id = parse_int(args[0], "Content ID")
+    if content_id is None:
+        return
+    field = args[1]
+    raw_value = " ".join(args[2:]).strip()
+
+    # The API expects every field, None keeps the current value
+    update = {"title": None, "description": None, "source_id": None, "tags": None, "characters": None, "authors": None, "is_private": None}
+
+    if field in ("title", "description"):
+        update[field] = raw_value
+    elif field == "source":
+        update["source_id"] = parse_int(raw_value, "Source ID")
+        if update["source_id"] is None:
+            return
+    elif field in ("tags", "characters", "authors"):
+        update[field] = parse_id_list(raw_value)
+        if update[field] is None:
+            return
+    elif field == "private":
+        if raw_value.lower() not in ("yes", "y", "true", "no", "n", "false"):
+            logger.error("Private value must be yes or no")
+            return
+        update["is_private"] = raw_value.lower() in ("yes", "y", "true")
+    else:
+        logger.error("Field must be one of: " + ", ".join(CONTENT_FIELDS))
+        return
+
+    if contents_utils.update_content(api_url, token, content_id, update):
+        print(f"Content {content_id} {field} updated")
+
+
+def command_content_owner(args: List[str]):
+    """
+    Show who uploaded a content item (admin only)
+    :param args: Content ID (int)
+    :return: None
+    """
+    token = config.get("token", "")
+    api_url = config.get("api_url", "")
+
+    if len(args) < 1:
+        logger.error("Content ID is required")
+        return
+    content_id = parse_int(args[0], "Content ID")
+    if content_id is None:
+        return
+
+    user = contents_utils.get_content_owner(api_url, token, content_id)
+    if user is not None:
+        print(f"Owner: {user['username']} '{user['nickname']}' [{USER_TYPES.get(user['type'], user['type'])}] (ID: {user['id']})")
+
+
+def command_content_stream(args: List[str]):
+    """
+    Show the streaming (DASH) URL of a video, to play it in chunks with a player
+    :param args: Content ID (int)
+    :return: None
+    """
+    token = config.get("token", "")
+    api_url = config.get("api_url", "")
+
+    if len(args) < 1:
+        logger.error("Content ID is required")
+        return
+    content_id = parse_int(args[0], "Content ID")
+    if content_id is None:
+        return
+
+    content = contents_utils.get_content(api_url, token, content_id)
+    if content is None:
+        logger.error("Content with this ID not found")
+        return
+    match = re.search(r"/content/video/(\d+)", content.url)
+    if match is None:
+        logger.error("This content is not a video")
+        return
+
+    video_id = int(match.group(1))
+    manifest = contents_utils.get_video_manifest(api_url, token, video_id)
+    if manifest is None:
+        logger.error("This video has no streaming chunks (uploaded before streaming support?)")
+        return
+
+    chunks = len(set(re.findall(r'"segments/(\d+)"', manifest)))
+    print(f"Streaming manifest: {api_url}/v1/content/video/{video_id}/manifest ({chunks} chunks)")
+    print(f"Full file download: {content.url}")
+    print("Play it with (the API needs your token):")
+    print(f'  mpv --http-header-fields="Authorization: Bearer $NYAPIX_TOKEN" {api_url}/v1/content/video/{video_id}/manifest')
+
+
+def command_content_from_media(args: List[str]):
+    """
+    Find the content ID owning a media (ID found in content URLs)
+    :param args: Media type (video, image or audio), media ID (int)
+    :return: None
+    """
+    token = config.get("token", "")
+    api_url = config.get("api_url", "")
+
+    if len(args) < 2:
+        logger.error("Media type or media ID is missing")
+        return
+    media_type = args[0].lower()
+    if media_type not in ("video", "image", "audio"):
+        logger.error("Media type must be video, image or audio")
+        return
+    media_id = parse_int(args[1], "Media ID")
+    if media_id is None:
+        return
+
+    content_id = contents_utils.get_media_content_id(api_url, token, media_type, media_id)
+    if content_id is not None:
+        print(f"Content ID: {content_id}")
+

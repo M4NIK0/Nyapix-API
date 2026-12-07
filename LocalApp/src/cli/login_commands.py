@@ -1,6 +1,7 @@
 import logging
 from typing import List
-from src.utility.login import check_token, logout as logout_func, login as login_func
+from src.utility.login import check_token, logout as logout_func, login as login_func, register as register_func
+from src.utility.misc import ask_password
 from src.utility.pre_run import save_config
 from src.utility.config import config
 
@@ -27,18 +28,19 @@ def command_check_token(args: List[str]):
 
 def command_login(args: List[str]):
     """
-    Loging to nyapix and save token
-    :param args: Username and password as string
+    Login to nyapix and save token
+    :param args: Username and optional password (prompted without echo if missing)
     :return: None
     """
 
-    if len(args) < 2:
-        logger.error("Username or password is missing")
+    if len(args) < 1:
+        logger.error("Username is missing")
         return
 
     username = args[0]
-    password = args[1]
-
+    password = args[1] if len(args) > 1 else ask_password()
+    if password is None:
+        return
 
     api_url = config.get("api_url", "")
     token = login_func(api_url, username, password)
@@ -49,6 +51,27 @@ def command_login(args: List[str]):
         print("Login success")
     else:
         logger.error("Login failed")
+
+def command_register(args: List[str]):
+    """
+    Register a new account (password is prompted without echo)
+    :param args: Username, nickname
+    :return: None
+    """
+
+    if len(args) < 2:
+        logger.error("Username or nickname is missing")
+        return
+
+    username = args[0]
+    nickname = " ".join(args[1:]).strip()
+    password = ask_password(confirm=True)
+    if password is None:
+        return
+
+    api_url = config.get("api_url", "")
+    if register_func(api_url, username, nickname, password):
+        print(f"Account '{username}' created, you can now use 'login {username}'")
 
 def command_logout(args: List[str]):
     """

@@ -157,6 +157,18 @@ def has_user_access(db, content_id: int, user_id: int) -> bool:
     finally:
         cursor.close()
 
+def content_hash_exists(db, file_hash: str) -> bool:
+    cursor = db.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM nyapixcontent WHERE original_file_hash = %s", (file_hash,))
+        return cursor.fetchone() is not None
+    except Exception as e:
+        logger.error("Error checking content hash")
+        logger.error(e)
+        return False
+    finally:
+        cursor.close()
+
 def get_content_user_id(db, content_id: int) -> Union[int, None]:
     cursor = db.cursor()
     try:

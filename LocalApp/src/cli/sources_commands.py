@@ -114,3 +114,27 @@ def command_delete_source(args: List[str]):
     if res:
         print(f"Source deleted with ID: {source_id}")
 
+
+def command_get_source_name(args: List[str]):
+    """
+    Get source name
+    :param args: Source id (int)
+    :return: None
+    """
+
+    api_url = config.get("api_url", "")
+    token = config.get("token", "")
+
+    if len(args) < 1:
+        logger.error("Source id is missing")
+        return
+
+    try:
+        source_id = int(args[0])
+    except ValueError:
+        logger.error("Source id is not an integer")
+        return
+
+    name = sources_utils.get_source_name(api_url, token, source_id)
+    if name is not None:
+        print(f"Source name: {name}")

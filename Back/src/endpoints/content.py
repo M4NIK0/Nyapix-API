@@ -1,7 +1,8 @@
 import json
-import random
-import string
+import shutil
+import tempfile
 import fastapi
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, StreamingResponse
 
 from db_management.connection import connect_db
@@ -24,12 +25,12 @@ import utility.media as video_utility
 import hashlib
 import db_management.users as users_db
 
-from utility.media import convert_image_to_png, convert_audio_to_wav
+from utility.media import convert_image_to_webp, convert_audio_to_wav, convert_video_to_webm, split_video_to_dash, guess_media_type
 
 router = APIRouter()
 
 def is_video(file_type: str) -> bool:
-    return file_type in ["video/mp4", "video/ogg", "video/mkv", "video/avi"]
+    return file_type in ["video/mp4", "video/ogg", "video/mkv", "video/x-matroska", "video/avi", "video/webm"]
 
 def is_image(file_type: str) -> bool:
     return file_type in ["image/png", "image/jpeg", "image/bmp", "image/webp"]
@@ -143,7 +144,7 @@ async def get_content_thumb_endpoint(request: fastapi.Request, content_id: int):
         if miniature is None:
             return Response(status_code=404)
 
-        return StreamingResponse(async_bytes_it(miniature), media_type="image/png")
+        return StreamingResponse(async_bytes_it(miniature), media_type=guess_media_type(miniature, "image/webp"))
     except Exception as e:
         logger.error("Error getting content thumbnail")
         logger.error(e)
@@ -275,6 +276,7 @@ async def post_content_endpoint(
         file: UploadFile = File(...)
 ):
     db = None
+    work_dir = None
     try:
         # Parse the content JSON
         try:
@@ -302,60 +304,64 @@ async def post_content_endpoint(
             return Response(content=f"Source with id {content_obj.source} does not exist", status_code=400)
 
         # Write file to disk
-        random_name = "".join(random.choices(string.ascii_letters + string.digits, k=16))
-        file_path = f"/tmp/{random_name}"
-        with open(file_path, "wb") as f:
-            f.write(await file.read())
+        work_dir = tempfile.mkdtemp(prefix="nyapix-")
+        file_path = os.path.join(work_dir, "upload")
+        await write_upload_to_disk(file, file_path)
 
         # Determine file type
         file_type = file.content_type
-
+        await file.close()
         file = None
 
         # Validate file type
         if not is_file_valid(file_type):
-            # Clean up file
-            os.remove(file_path)
             return Response(content="Invalid file format", status_code=400)
+
+        # Compute file hash, before any heavy conversion is done
+        file_hash = compute_file_hash(file_path)
+        if content_db.content_hash_exists(db, file_hash):
+            return Response(status_code=409)
 
         converted_path = None
         miniature_path = None
+        manifest = None
+        chunk_paths = []
 
+        # Conversions are CPU heavy (lossless encoding): run them outside the event loop
         if is_video(file_type):
-            converted_path = video_utility.convert_video_to_mp4(f"/tmp/{random_name}")
-            miniature_path = video_utility.generate_video_miniature(converted_path, int(video_utility.get_video_length(converted_path) / 4), 480)
+            converted_path = await run_in_threadpool(convert_video_to_webm, file_path)
+            manifest, chunk_paths = await run_in_threadpool(split_video_to_dash, converted_path, os.path.join(work_dir, "chunks"))
+            length = await run_in_threadpool(video_utility.get_video_length, converted_path)
+            miniature_path = await run_in_threadpool(video_utility.generate_video_miniature, file_path, int(length / 4), 480)
 
         if is_image(file_type):
-            converted_path = convert_image_to_png(file_path)
-            miniature_path = video_utility.generate_image_miniature(converted_path, 480)
+            converted_path = await run_in_threadpool(convert_image_to_webp, file_path)
+            miniature_path = await run_in_threadpool(video_utility.generate_image_miniature, converted_path, 480)
 
         if is_audio(file_type):
-            converted_path = convert_audio_to_wav(file_path)
+            converted_path = await run_in_threadpool(convert_audio_to_wav, file_path)
 
-        # Compute file hash
-        file_hash = compute_file_hash(file_path)
         content_id = content_db.add_content(db, content_obj, file_hash, request.state.user.id)
 
         if content_id == -1:
             return Response(status_code=409)
 
+        success = True
         if is_video(file_type):
-            video_db.add_video(db, content_id, converted_path)
-            os.remove(file_path)
+            success = video_db.add_video(db, content_id, converted_path, manifest, chunk_paths)
 
         if is_image(file_type):
-            video_db.add_image(db, content_id, converted_path)
-            os.remove(file_path)
+            success = video_db.add_image(db, content_id, converted_path)
 
         if is_audio(file_type):
-            video_db.add_audio(db, content_id, converted_path)
-            os.remove(file_path)
+            success = video_db.add_audio(db, content_id, converted_path)
+
+        if not success:
+            content_db.delete_content(db, content_id)
+            return Response(status_code=500)
 
         if miniature_path is not None:
             content_db.add_miniature(db, content_id, miniature_path)
-            os.remove(miniature_path)
-
-        os.remove(converted_path)
 
         return Response(status_code=200)
     except Exception as e:
@@ -363,6 +369,8 @@ async def post_content_endpoint(
         logger.error(e)
         return Response(status_code=500)
     finally:
+        if work_dir is not None:
+            shutil.rmtree(work_dir, ignore_errors=True)
         if db is not None:
             db.close()
 
@@ -381,7 +389,7 @@ async def get_video_endpoint(request: fastapi.Request, video_id: int):
         video = video_db.get_video(db, video_id)
         if video is None:
             return Response(status_code=404)
-        return StreamingResponse(async_bytes_it(video), media_type="video/mp4")
+        return StreamingResponse(async_bytes_it(video), media_type=guess_media_type(video, "video/webm"))
     except Exception as e:
         logger.error("Error getting video")
         logger.error(e)
@@ -402,7 +410,7 @@ async def get_image_endpoint(request: fastapi.Request, image_id: int):
         image = video_db.get_image(db, image_id)
         if image is None:
             return Response(status_code=404)
-        return StreamingResponse(async_bytes_it(image), media_type="image/png")
+        return StreamingResponse(async_bytes_it(image), media_type=guess_media_type(image, "image/webp"))
     except Exception as e:
         logger.error("Error getting image")
         logger.error(e)
@@ -489,42 +497,50 @@ async def get_audio_content_id_endpoint(request: fastapi.Request, audio_id: int)
         if db is not None:
             db.close()
 
-# @router.get("/video/{video_id}/manifest", tags=["Content management"])
-# async def get_video_manifest_endpoint(request: fastapi.Request, video_id: int):
-#     db = None
-#     try:
-#         db = connect_db()
-#
-        # Fetch video chunk data
-        # manifest = video_db.get_video_manifest(db, video_id)
-        # if manifest is None:
-        #     return Response(status_code=404)
-        #
-        # return Response(content=manifest)
-    # except Exception as e:
-    #     logger.error("Error getting video manifest")
-    #     logger.error(e)
-    #     return Response(status_code=500)
-    # finally:
-    #     if db is not None:
-    #         db.close()
-#
-#
-# @router.get("/video/{video_id}/segments/{chunk_id}", tags=["Content management"])
-# async def get_video_chunk_endpoint(request: fastapi.Request, video_id: int, chunk_id: int):
-#     db = None
-#     try:
-#         db = connect_db()
-#         chunk = video_db.get_video_chunk(db, video_id, chunk_id)
-#
-#         if chunk is None:
-#             return Response(status_code=404)
-#
-#         return StreamingResponse(async_bytes_it(chunk), media_type="video/mp4")
-#     except Exception as e:
-#         logger.error("Error getting video chunk")
-#         logger.error(e)
-#         return Response(status_code=500)
-#     finally:
-#         if db is not None:
-#             db.close()
+@router.get("/video/{video_id}/manifest", tags=["Content management"])
+async def get_video_manifest_endpoint(request: fastapi.Request, video_id: int):
+    """
+    DASH manifest (MPD) for chunked playback of a video.
+    Segment URLs are relative to this URL: video/{video_id}/segments/{chunk_id}
+    """
+    db = None
+    try:
+        db = connect_db()
+
+        if not has_user_access(db, get_video_content_id(db, video_id), request.state.user.id):
+            return Response(status_code=403)
+
+        manifest = video_db.get_video_manifest(db, video_id)
+        if manifest is None:
+            return Response(status_code=404)
+
+        return Response(content=manifest, media_type="application/dash+xml")
+    except Exception as e:
+        logger.error("Error getting video manifest")
+        logger.error(e)
+        return Response(status_code=500)
+    finally:
+        if db is not None:
+            db.close()
+
+@router.get("/video/{video_id}/segments/{chunk_id}", tags=["Content management"])
+async def get_video_chunk_endpoint(request: fastapi.Request, video_id: int, chunk_id: int):
+    db = None
+    try:
+        db = connect_db()
+
+        if not has_user_access(db, get_video_content_id(db, video_id), request.state.user.id):
+            return Response(status_code=403)
+
+        chunk = video_db.get_video_chunk(db, video_id, chunk_id)
+        if chunk is None:
+            return Response(status_code=404)
+
+        return Response(content=chunk, media_type="video/webm")
+    except Exception as e:
+        logger.error("Error getting video chunk")
+        logger.error(e)
+        return Response(status_code=500)
+    finally:
+        if db is not None:
+            db.close()

@@ -151,3 +151,27 @@ def command_delete_character(args: List[str]):
     if res:
         print(f"Character deleted with ID: {character_id}")
 
+
+def command_get_character_name(args: List[str]):
+    """
+    Get character name
+    :param args: Character id (int)
+    :return: None
+    """
+
+    api_url = config.get("api_url", "")
+    token = config.get("token", "")
+
+    if len(args) < 1:
+        logger.error("Character id is missing")
+        return
+
+    try:
+        character_id = int(args[0])
+    except ValueError:
+        logger.error("Character id is not an integer")
+        return
+
+    name = characters_utils.get_character_name(api_url, token, character_id)
+    if name is not None:
+        print(f"Character name: {name}")
