@@ -151,3 +151,27 @@ def command_delete_tag(args: List[str]):
     if res:
         print(f"Tag deleted with ID: {tag_id}")
 
+
+def command_get_tag_name(args: List[str]):
+    """
+    Get tag name
+    :param args: Tag id (int)
+    :return: None
+    """
+
+    api_url = config.get("api_url", "")
+    token = config.get("token", "")
+
+    if len(args) < 1:
+        logger.error("Tag id is missing")
+        return
+
+    try:
+        tag_id = int(args[0])
+    except ValueError:
+        logger.error("Tag id is not an integer")
+        return
+
+    name = tags_utils.get_tag_name(api_url, token, tag_id)
+    if name is not None:
+        print(f"Tag name: {name}")

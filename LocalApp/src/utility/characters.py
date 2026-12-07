@@ -1,6 +1,7 @@
 import logging
 
 import requests
+from urllib.parse import quote
 
 from src.models.characters import CharacterListModel
 
@@ -54,7 +55,8 @@ def search_characters(api_url: str, token: str, query: str, page: int) -> Charac
         return None
 
     resp = requests.get(
-        f"{api_url}/v1/characters/search?character_name={query}&page={page}&max_results={page_size}",
+        f"{api_url}/v1/characters/search",
+        params={"character_name": query, "page": page, "max_results": page_size},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -81,7 +83,7 @@ def get_character_id(api_url: str, token: str, character_name: str) -> int | Non
         return None
 
     resp = requests.get(
-        f"{api_url}/v1/characters/id/{character_name}",
+        f"{api_url}/v1/characters/id/{quote(character_name, safe='')}",
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -108,7 +110,8 @@ def create_character(api_url: str, token: str, character_name: str) -> bool:
         return False
 
     resp = requests.post(
-        f"{api_url}/v1/characters?character_name={character_name}",
+        f"{api_url}/v1/characters",
+        params={"character_name": character_name},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -135,7 +138,8 @@ def edit_character(api_url: str, token: str, character_id: int, new_character_na
         return False
 
     resp = requests.put(
-        f"{api_url}/v1/characters/{character_id}?character_name={new_character_name}",
+        f"{api_url}/v1/characters/{character_id}",
+        params={"character_name": new_character_name},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:

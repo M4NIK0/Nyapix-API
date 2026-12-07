@@ -30,6 +30,36 @@ def login(api_url: str, username: str, password: str) -> Union[str, None]:
     logger.warning(resp.text)
     return None
 
+def register(api_url: str, username: str, nickname: str, password: str) -> bool:
+    """
+    Register a new account (only available if the API allows registration)
+    :param api_url: API base URL
+    :param username: Username
+    :param nickname: Nickname
+    :param password: Password
+    :return: True if success, False otherwise
+    """
+
+    logger.info("Registering")
+
+    if username == "" or nickname == "" or password == "":
+        logger.error("Username, nickname or password is empty")
+        return False
+
+    resp = requests.post(api_url + "/v1/register", json={"username": username, "nickname": nickname, "password": password})
+    if resp.status_code == 200:
+        logger.info("Register success")
+        return True
+
+    if resp.status_code in (404, 405):
+        logger.error("Registration is disabled on this API")
+    elif resp.status_code == 409:
+        logger.error("Username already taken")
+    else:
+        logger.error("Register failed (Error " + str(resp.status_code) + ")")
+    logger.warning(resp.text)
+    return False
+
 def logout(api_url: str, token: str) -> bool:
     """
     Logout function to invalidate token on server

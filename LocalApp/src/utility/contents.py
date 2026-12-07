@@ -1,6 +1,7 @@
 import json
 import logging
-from typing import Any
+import os
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -29,7 +30,6 @@ def get_my_contents(api_url: str, token: str, page: int, max_results: int = 10) 
     )
 
     if resp.status_code == 200:
-        print(resp.json())
         contents = ContentListModel.model_validate(resp.json())
         logger.info("My contents retrieved successfully (Page " + str(page) + ")")
         return contents
@@ -158,17 +158,38 @@ def get_content_owner(api_url: str, token: str, content_id: int) -> dict[str, An
     logger.warning(resp.text)
     return None
 
-def download_content(target_url: str, token: str, file_path: str) -> None:
+_EXTENSIONS = {
+    "image/webp": ".webp",
+    "image/png": ".png",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/mp4": ".mp4",
+    "audio/wav": ".wav",
+}
+
+def _extension_from_response(resp) -> Optional[str]:
+    """File extension matching the media type sent by the API (WebM/WebP, or legacy MP4/PNG)."""
+    content_type = resp.headers.get("Content-Type", "").split(";")[0].strip()
+    return _EXTENSIONS.get(content_type)
+
+def download_content(
+        target_url: str,
+        token: str,
+        file_path: str,
+        progress: Optional[Callable[[int, int | None], bool | None]] = None,
+) -> str | None:
     """
     Download content from a target URL.
     :param target_url: Target URL
     :param token: Token
     :param file_path: Path of the file to save, not including extension
+    :param progress: Optional callback(bytes received, total bytes or None), return False to cancel
+    :return: Path of the saved file (extension included) or None
     """
 
     if target_url == "" or token == "" or file_path == "":
         logger.error("Target URL, token or file name is invalid")
-        return
+        return None
 
     resp = requests.get(
         target_url,
@@ -176,24 +197,38 @@ def download_content(target_url: str, token: str, file_path: str) -> None:
         stream=True,
     )
 
-    if "image" in target_url:
-        if not file_path.endswith(".png"):
-            file_path += ".png"
-    if "video" in target_url:
-        if not file_path.endswith(".mp4"):
-            file_path += ".mp4"
-    if "audio" in target_url:
-        if not file_path.endswith(".wav"):
-            file_path += ".wav"
-
-    if resp.status_code == 200:
-        with open(file_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
-        logger.info("Content downloaded successfully to " + file_path)
-    else:
+    if resp.status_code != 200:
         logger.error("Content download failed (Error " + str(resp.status_code) + ")")
         logger.warning(resp.text)
+        return None
+
+    extension = _extension_from_response(resp)
+    if extension is None:
+        if "image" in target_url:
+            extension = ".webp"
+        elif "video" in target_url:
+            extension = ".webm"
+        elif "audio" in target_url:
+            extension = ".wav"
+    if extension is not None and not file_path.endswith(extension):
+        file_path += extension
+
+    total = int(resp.headers["Content-Length"]) if resp.headers.get("Content-Length", "").isdigit() else None
+    received = 0
+    with open(file_path, "wb") as f:
+        for chunk in resp.iter_content(chunk_size=65536):
+            f.write(chunk)
+            received += len(chunk)
+            if progress is not None and progress(received, total) is False:
+                resp.close()
+                break
+        else:
+            logger.info("Content downloaded successfully to " + file_path)
+            return file_path
+
+    os.remove(file_path)
+    logger.warning("Content download cancelled")
+    return None
 
 def download_thumb(api_url: str, token: str, content_id: int, file_path: str) -> None:
     """
@@ -214,8 +249,9 @@ def download_thumb(api_url: str, token: str, content_id: int, file_path: str) ->
         stream=True,
     )
 
-    if not file_path.endswith(".png"):
-        file_path += ".png"
+    extension = _extension_from_response(resp) or ".webp"
+    if not file_path.endswith(extension):
+        file_path += extension
 
     if resp.status_code == 200:
         with open(file_path, "wb") as f:
@@ -367,5 +403,88 @@ def get_content_thumb(api_url: str, token: str, content_id: int) -> bytes | None
         return resp.content
 
     logger.error("Content thumb retrieval failed (Error " + str(resp.status_code) + ")")
+    logger.warning(resp.text)
+    return None
+
+
+def get_media_content_id(api_url: str, token: str, media_type: str, media_id: int) -> int | None:
+    """
+    Get the content ID owning a media (video, image or audio ID, as found in content URLs).
+    :param api_url: API base URL
+    :param token: Token
+    :param media_type: "video", "image" or "audio"
+    :param media_id: Media ID
+    :return: Content ID or None
+    """
+
+    if api_url == "" or token == "" or media_type not in ("video", "image", "audio") or media_id < 1:
+        logger.error("API URL, token, media type or media ID is invalid")
+        return None
+
+    resp = requests.get(
+        f"{api_url}/v1/content/{media_type}/{media_id}/content-id",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    if resp.status_code == 200:
+        logger.info("Media content ID retrieved successfully")
+        return int(resp.text)
+
+    logger.error("Media content ID retrieval failed (Error " + str(resp.status_code) + ")")
+    logger.warning(resp.text)
+    return None
+
+
+def get_video_manifest(api_url: str, token: str, video_id: int) -> str | None:
+    """
+    Get the DASH manifest (MPD) used to stream a video in chunks.
+    :param api_url: API base URL
+    :param token: Token
+    :param video_id: Video ID (as found in the content URL)
+    :return: Manifest XML or None
+    """
+
+    if api_url == "" or token == "" or video_id < 1:
+        logger.error("API URL, token or video ID is invalid")
+        return None
+
+    resp = requests.get(
+        f"{api_url}/v1/content/video/{video_id}/manifest",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    if resp.status_code == 200:
+        logger.info("Video manifest retrieved successfully")
+        return resp.text
+
+    logger.error("Video manifest retrieval failed (Error " + str(resp.status_code) + ")")
+    logger.warning(resp.text)
+    return None
+
+
+def get_video_segment(api_url: str, token: str, video_id: int, chunk_id: int) -> bytes | None:
+    """
+    Get one streaming chunk of a video (chunk numbers are listed in the manifest as "segments/{n}").
+    :param api_url: API base URL
+    :param token: Token
+    :param video_id: Video ID (as found in the content URL)
+    :param chunk_id: Chunk number
+    :return: Raw chunk bytes or None
+    """
+
+    if api_url == "" or token == "" or video_id < 1 or chunk_id < 0:
+        logger.error("API URL, token, video ID or chunk ID is invalid")
+        return None
+
+    resp = requests.get(
+        f"{api_url}/v1/content/video/{video_id}/segments/{chunk_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    if resp.status_code == 200:
+        logger.info("Video chunk retrieved successfully")
+        return resp.content
+
+    logger.error("Video chunk retrieval failed (Error " + str(resp.status_code) + ")")
     logger.warning(resp.text)
     return None

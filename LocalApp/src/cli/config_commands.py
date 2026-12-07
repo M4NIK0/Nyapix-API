@@ -25,7 +25,11 @@ def command_reload_config(args: List[str]):
     :param args: Empty list
     :return: None
     """
-    src.utility.config.config = load_config()
+    # Update the shared dict in place: modules did "from src.utility.config import config",
+    # rebinding the name here would leave them with the old configuration
+    new_config = load_config()
+    src.utility.config.config.clear()
+    src.utility.config.config.update(new_config)
     logger.info("Configuration reloaded successfully.")
 
 def command_set_api_uri(args: List[str]):

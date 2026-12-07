@@ -1,5 +1,6 @@
 from models.content import SourceModel, TagModel, TagPageModel
 from utility.logging import logger
+from utility.names import contains_pattern, normalize_name, normalized_column
 from typing import List, Union
 
 def list_tags(db) -> List[TagModel]:
@@ -126,7 +127,8 @@ def get_user_tags(db, user_id) -> List[TagModel]:
 def search_tags(db, query, max_results) -> TagPageModel:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT tag_name, id FROM nyapixtag WHERE tag_name LIKE %s LIMIT %s", (f"%{query}%", max_results))
+        cursor.execute("SELECT tag_name, id FROM nyapixtag WHERE " + normalized_column("tag_name") + " LIKE %s ESCAPE '\\' "
+                       "ORDER BY tag_name LIMIT %s", (contains_pattern(query), max_results))
         result = cursor.fetchall()
         tags = []
         for row in result:
@@ -142,7 +144,8 @@ def search_tags(db, query, max_results) -> TagPageModel:
 def get_tag_by_name(db, tag_name) -> Union[TagModel, None]:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT tag_name, id FROM nyapixtag WHERE tag_name = %s", (tag_name,))
+        cursor.execute("SELECT tag_name, id FROM nyapixtag WHERE tag_name = %s OR " + normalized_column("tag_name") + " = %s ORDER BY (tag_name = %s) DESC LIMIT 1",
+                       (tag_name, normalize_name(tag_name), tag_name))
         result = cursor.fetchone()
         if result is None:
             return None

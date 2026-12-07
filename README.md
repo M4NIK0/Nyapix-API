@@ -107,3 +107,28 @@ pdm run main.py
 ```
 
 The CLI should run fine if your configuration is correct, and you can now use it to login, upload and download content from the API.
+
+## Desktop app (Qt 6)
+
+A graphical client built on the CLI (same `LocalApp/config.json`, same API utilities) to search, view, upload, download and manage content.
+
+### Setup
+
+```bash
+cd LocalApp
+pdm install -G gui
+```
+
+### Run
+
+```bash
+pdm run gui.py
+```
+
+- **Search**: filter by tags, characters and authors picked by name (click a picked filter to switch it between "must have" and "must not have"), browse results as a thumbnail grid, or list only your uploads.
+- **Content page**: full image, video streamed chunk by chunk, audio; download; edit and delete for your own uploads. Click a tag, character or author to search for it.
+- **Upload**: choose or drop a file, describe it and pick source, tags, characters and authors by name (missing ones can be created from the picker).
+- **Tags & more**: create, search, rename and delete tags, characters, authors and sources.
+- **Settings**: API URL, login (or paste a token), logout, thumbnail cache size and download folder.
+
+Thumbnails are cached in a SQLite database (`db_path` in the configuration) holding at most `max_thumbs` thumbnails (default 100): when it is full, the least recently used ones are removed.
