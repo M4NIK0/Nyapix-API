@@ -1,11 +1,13 @@
 from models.content import AuthorModel, AuthorPageModel
 from utility.logging import logger
+from utility.names import contains_pattern, normalize_name, normalized_column
 from typing import List, Union
 
 def search_authors(db, author_name: str, max_results: int) -> AuthorPageModel:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT author_name, id FROM nyapixauthor WHERE author_name LIKE %s ORDER BY author_name LIMIT %s", (f"%{author_name}%", max_results))
+        cursor.execute("SELECT author_name, id FROM nyapixauthor WHERE " + normalized_column("author_name") + " LIKE %s ESCAPE '\\' "
+                       "ORDER BY author_name LIMIT %s", (contains_pattern(author_name), max_results))
         result = cursor.fetchall()
         authors = []
         for row in result:
@@ -97,7 +99,8 @@ def edit_author(db, author_id: int, name: str) -> bool:
 def get_author_by_name(db, author_name: str) -> Union[AuthorModel, None]:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT author_name, id FROM nyapixauthor WHERE author_name = %s", (author_name,))
+        cursor.execute("SELECT author_name, id FROM nyapixauthor WHERE author_name = %s OR " + normalized_column("author_name") + " = %s ORDER BY (author_name = %s) DESC LIMIT 1",
+                       (author_name, normalize_name(author_name), author_name))
         result = cursor.fetchone()
         if result is None:
             return None

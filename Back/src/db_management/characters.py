@@ -1,11 +1,13 @@
 from models.content import CharacterModel, CharacterPageModel
 from utility.logging import logger
+from utility.names import contains_pattern, normalize_name, normalized_column
 from typing import List, Union
 
 def search_characters(db, character_name: str, max_results: int) -> CharacterPageModel:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT character_name, id FROM nyapixcharacter WHERE character_name LIKE %s ORDER BY character_name LIMIT %s", (f"%{character_name}%", max_results))
+        cursor.execute("SELECT character_name, id FROM nyapixcharacter WHERE " + normalized_column("character_name") + " LIKE %s ESCAPE '\\' "
+                       "ORDER BY character_name LIMIT %s", (contains_pattern(character_name), max_results))
         result = cursor.fetchall()
         characters = []
         for row in result:
@@ -97,11 +99,12 @@ def edit_character(db, character_id: int, name: str) -> bool:
 def get_character_by_name(db, character_name: str) -> Union[CharacterModel, None]:
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT id FROM nyapixcharacter WHERE character_name = %s", (character_name,))
+        cursor.execute("SELECT character_name, id FROM nyapixcharacter WHERE character_name = %s OR " + normalized_column("character_name") + " = %s ORDER BY (character_name = %s) DESC LIMIT 1",
+                       (character_name, normalize_name(character_name), character_name))
         result = cursor.fetchone()
         if result is None:
             return None
-        return CharacterModel(name=character_name, id=result[0])
+        return CharacterModel(name=result[0], id=result[1])
     except Exception as e:
         logger.error("Error getting character by name")
         logger.error(e)
