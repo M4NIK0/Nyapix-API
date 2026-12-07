@@ -1,5 +1,6 @@
 import logging
 import requests
+from urllib.parse import quote
 from src.models.sources import Source
 
 logger = logging.getLogger()
@@ -46,7 +47,7 @@ def get_source_id(api_url: str, token: str, source_name: str) -> int | None:
         logger.error("API URL, token or source name is invalid")
         return None
 
-    url = f"{api_url}/v1/sources/{source_name}"
+    url = f"{api_url}/v1/sources/{quote(source_name, safe='')}"
     resp = requests.get(url, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         data = resp.json()
@@ -71,8 +72,8 @@ def create_source(api_url: str, token: str, source_name: str) -> bool:
         logger.error("API URL, token or source name is invalid")
         return False
 
-    url = f"{api_url}/v1/sources?source_name={source_name}"
-    resp = requests.post(url, headers={"Authorization": f"Bearer {token}"})
+    url = f"{api_url}/v1/sources"
+    resp = requests.post(url, params={"source_name": source_name}, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         logger.info("Source created successfully")
         return True
@@ -96,8 +97,8 @@ def edit_source(api_url: str, token: str, source_id: int, new_source_name: str) 
         logger.error("API URL, token, source ID or new source name is invalid")
         return False
 
-    url = f"{api_url}/v1/sources/{source_id}?source_name={new_source_name}"
-    resp = requests.put(url, headers={"Authorization": f"Bearer {token}"})
+    url = f"{api_url}/v1/sources/{source_id}"
+    resp = requests.put(url, params={"source_name": new_source_name}, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         logger.info("Source edited successfully")
         return True

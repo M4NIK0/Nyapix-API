@@ -1,6 +1,7 @@
 import logging
 
 import requests
+from urllib.parse import quote
 
 from src.models.tags import TagListModel
 
@@ -21,7 +22,7 @@ def get_tags(api_url: str, token: str, page: int) -> TagListModel | None:
         logger.error("API URL, token or page is invalid")
         return None
 
-    resp = requests.get(api_url + "/v1/tags?page=" + str(page), "&size=" + str(page_size), headers={"Authorization": f"Bearer {token}"})
+    resp = requests.get(api_url + "/v1/tags", params={"page": page, "size": page_size}, headers={"Authorization": f"Bearer {token}"})
 
     if resp.status_code == 200:
         resp = resp.json()
@@ -47,7 +48,7 @@ def search_tags(api_url: str, token: str, query: str, page: int) -> TagListModel
         logger.error("API URL, token or query is invalid")
         return None
 
-    resp = requests.get(api_url + "/v1/tags/search?tag_name=" + query + "&page=" + str(page) + "&max_results=" + str(page_size), headers={"Authorization": f"Bearer {token}"})
+    resp = requests.get(api_url + "/v1/tags/search", params={"tag_name": query, "page": page, "max_results": page_size}, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         tags = TagListModel.model_validate(resp.json())
         logger.info("Tags retrieved successfully (Page " + str(page) + ")")
@@ -70,7 +71,7 @@ def get_tag_id(api_url: str, token: str, tag_name: str) -> int | None:
         logger.error("API URL, token or tag name is invalid")
         return None
 
-    resp = requests.get(api_url + "/v1/tags/id/" + tag_name, headers={"Authorization": f"Bearer {token}"})
+    resp = requests.get(api_url + "/v1/tags/id/" + quote(tag_name, safe=""), headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         resp = resp.json()
         logger.info("Tag ID retrieved successfully")
@@ -94,7 +95,7 @@ def create_tag(api_url: str, token: str, tag_name: str) -> bool:
         logger.error("API URL, token or tag name is invalid")
         return False
 
-    resp = requests.post(api_url + "/v1/tags?tag_name=" + tag_name, headers={"Authorization": f"Bearer {token}"})
+    resp = requests.post(api_url + "/v1/tags", params={"tag_name": tag_name}, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         logger.info("Tag created successfully")
         return True
@@ -117,7 +118,7 @@ def edit_tag(api_url: str, token: str, tag_id: int, new_tag_name: str) -> bool:
         logger.error("API URL, token, tag ID or new tag name is invalid")
         return False
 
-    resp = requests.put(api_url + "/v1/tags/" + str(tag_id) + "?tag_name=" + new_tag_name, headers={"Authorization": f"Bearer {token}"})
+    resp = requests.put(api_url + "/v1/tags/" + str(tag_id), params={"tag_name": new_tag_name}, headers={"Authorization": f"Bearer {token}"})
     if resp.status_code == 200:
         logger.info("Tag edited successfully")
         return True

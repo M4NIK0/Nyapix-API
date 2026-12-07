@@ -14,7 +14,7 @@ def load_config() -> dict:
         default_config = {
             "token": None,
             "api_url": "https://api.example.com",
-            "max_thumbs": 5,
+            "max_thumbs": 100,
             "download_path": "./downloads/",
             "db_path": "./database.db"
         }

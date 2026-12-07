@@ -1,6 +1,7 @@
 import logging
 
 import requests
+from urllib.parse import quote
 
 from src.models.authors import AuthorListModel
 
@@ -54,7 +55,8 @@ def search_authors(api_url: str, token: str, query: str, page: int) -> AuthorLis
         return None
 
     resp = requests.get(
-        f"{api_url}/v1/authors/search?author_name={query}&page={page}&max_results={page_size}",
+        f"{api_url}/v1/authors/search",
+        params={"author_name": query, "page": page, "max_results": page_size},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -81,7 +83,7 @@ def get_author_id(api_url: str, token: str, author_name: str) -> int | None:
         return None
 
     resp = requests.get(
-        f"{api_url}/v1/authors/id/{author_name}",
+        f"{api_url}/v1/authors/id/{quote(author_name, safe='')}",
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -108,7 +110,8 @@ def create_author(api_url: str, token: str, author_name: str) -> bool:
         return False
 
     resp = requests.post(
-        f"{api_url}/v1/authors?author_name={author_name}",
+        f"{api_url}/v1/authors",
+        params={"author_name": author_name},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:
@@ -135,7 +138,8 @@ def edit_author(api_url: str, token: str, author_id: int, new_author_name: str) 
         return False
 
     resp = requests.put(
-        f"{api_url}/v1/authors/{author_id}?author_name={new_author_name}",
+        f"{api_url}/v1/authors/{author_id}",
+        params={"author_name": new_author_name},
         headers={"Authorization": f"Bearer {token}"},
     )
     if resp.status_code == 200:

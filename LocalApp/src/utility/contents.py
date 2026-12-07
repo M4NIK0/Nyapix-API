@@ -1,6 +1,7 @@
 import json
 import logging
-from typing import Any, Optional
+import os
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -171,23 +172,35 @@ def _extension_from_response(resp) -> Optional[str]:
     content_type = resp.headers.get("Content-Type", "").split(";")[0].strip()
     return _EXTENSIONS.get(content_type)
 
-def download_content(target_url: str, token: str, file_path: str) -> None:
+def download_content(
+        target_url: str,
+        token: str,
+        file_path: str,
+        progress: Optional[Callable[[int, int | None], bool | None]] = None,
+) -> str | None:
     """
     Download content from a target URL.
     :param target_url: Target URL
     :param token: Token
     :param file_path: Path of the file to save, not including extension
+    :param progress: Optional callback(bytes received, total bytes or None), return False to cancel
+    :return: Path of the saved file (extension included) or None
     """
 
     if target_url == "" or token == "" or file_path == "":
         logger.error("Target URL, token or file name is invalid")
-        return
+        return None
 
     resp = requests.get(
         target_url,
         headers={"Authorization": f"Bearer {token}"},
         stream=True,
     )
+
+    if resp.status_code != 200:
+        logger.error("Content download failed (Error " + str(resp.status_code) + ")")
+        logger.warning(resp.text)
+        return None
 
     extension = _extension_from_response(resp)
     if extension is None:
@@ -200,14 +213,22 @@ def download_content(target_url: str, token: str, file_path: str) -> None:
     if extension is not None and not file_path.endswith(extension):
         file_path += extension
 
-    if resp.status_code == 200:
-        with open(file_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
-        logger.info("Content downloaded successfully to " + file_path)
-    else:
-        logger.error("Content download failed (Error " + str(resp.status_code) + ")")
-        logger.warning(resp.text)
+    total = int(resp.headers["Content-Length"]) if resp.headers.get("Content-Length", "").isdigit() else None
+    received = 0
+    with open(file_path, "wb") as f:
+        for chunk in resp.iter_content(chunk_size=65536):
+            f.write(chunk)
+            received += len(chunk)
+            if progress is not None and progress(received, total) is False:
+                resp.close()
+                break
+        else:
+            logger.info("Content downloaded successfully to " + file_path)
+            return file_path
+
+    os.remove(file_path)
+    logger.warning("Content download cancelled")
+    return None
 
 def download_thumb(api_url: str, token: str, content_id: int, file_path: str) -> None:
     """
